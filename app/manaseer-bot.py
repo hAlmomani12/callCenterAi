@@ -386,6 +386,24 @@ class _ScreenBridge:
 
 _VOICES = {"alloy", "ash", "ballad", "cedar", "coral", "echo", "marin", "sage", "shimmer", "verse"}
 
+# ---- Which voice engine: Google Gemini Live when GOOGLE_API_KEY is set, otherwise OpenAI Realtime ----
+_GEMINI_VOICES = {"Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr"}
+# The start menu offers OpenAI voice names; map them to the closest Gemini voice.
+_OPENAI_TO_GEMINI = {"cedar": "Charon", "marin": "Kore", "ash": "Orus", "coral": "Aoede"}
+
+
+def _use_gemini() -> bool:
+    return bool(os.getenv("GOOGLE_API_KEY", "").strip())
+
+
+def _gemini_voice() -> str:
+    v = os.getenv("BOT_VOICE", "Charon").strip()
+    v = _OPENAI_TO_GEMINI.get(v.lower(), v[:1].upper() + v[1:].lower())
+    if v not in _GEMINI_VOICES:
+        logger.warning(f"Unknown Gemini voice '{v}', using 'Charon'")
+        return "Charon"
+    return v
+
 
 def _bot_voice() -> str:
     v = os.getenv("BOT_VOICE", "cedar").strip().lower()
@@ -438,7 +456,42 @@ transport_params = {
 async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     logger.info("Starting bot")
 
-    llm = OpenAIRealtimeLLMService(
+    bridge = _ScreenBridge()
+    screen_tools = _screen_tool_schemas()
+
+    if _use_gemini():
+        from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService
+        from pipecat.transcriptions.language import Language
+
+        gemini_settings = dict(
+            system_instruction=SYSTEM_PROMPT,
+            voice=_gemini_voice(),
+            language=os.getenv("GEMINI_LANGUAGE", "").strip() or Language.AR,
+        )
+        if os.getenv("GEMINI_MODEL", "").strip():
+            gemini_settings["model"] = os.environ["GEMINI_MODEL"].strip()
+        llm = GeminiLiveLLMService(
+            api_key=os.environ["GOOGLE_API_KEY"].strip(),
+            settings=GeminiLiveLLMService.Settings(**gemini_settings),
+            tools=ToolsSchema(standard_tools=screen_tools),
+        )
+        logger.info(f"Voice engine: Google Gemini Live (voice {gemini_settings['voice']}, model {llm._settings.model})")
+    else:
+        llm = _openai_llm()
+        logger.info(f"Voice engine: OpenAI Realtime (voice {_bot_voice()})")
+
+    for schema in screen_tools:
+        llm.register_function(schema.name, bridge.handle, cancel_on_interruption=False, timeout_secs=10)
+
+    context = LLMContext(
+        [{"role": "developer", "content": "رحّب بالزبون بجملة قصيرة: هلا وغلا، معك خدمة عملاء المناصير للمحروقات، كيف بقدر أساعدك؟"}],
+        ToolsSchema(standard_tools=screen_tools),
+    )
+    await _run_pipeline(transport, runner_args, llm, context, bridge)
+
+
+def _openai_llm():
+    return OpenAIRealtimeLLMService(
         api_key=os.environ["OPENAI_API_KEY"],
         settings=OpenAIRealtimeLLMService.Settings(
             system_instruction=SYSTEM_PROMPT,
@@ -464,18 +517,8 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
         ),
     )
 
-    # Create a standard OpenAI LLM context object using the normal messages format. The
-    # OpenAIRealtimeLLMService will convert this internally to messages that the
-    # openai WebSocket API can understand.
-    bridge = _ScreenBridge()
-    screen_tools = _screen_tool_schemas()
-    for schema in screen_tools:
-        llm.register_function(schema.name, bridge.handle, cancel_on_interruption=False, timeout_secs=10)
 
-    context = LLMContext(
-        [{"role": "developer", "content": "رحّب بالزبون بجملة قصيرة: هلا وغلا، معك خدمة عملاء المناصير للمحروقات، كيف بقدر أساعدك؟"}],
-        ToolsSchema(standard_tools=screen_tools),
-    )
+async def _run_pipeline(transport, runner_args, llm, context, bridge):
 
     # OpenAI Realtime drives the conversation server-side and emits its own
     # UserStarted/StoppedSpeakingFrame from server VAD events, so local VAD on

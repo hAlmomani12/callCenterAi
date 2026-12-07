@@ -11,7 +11,7 @@ RUN apt-get update \
 
 # Same Pipecat version the Windows setup uses (pinned so a new release can't break the demo)
 ARG PIPECAT_REF=9d03e5b42b1e2c853a8a92856484e647ccfe1b22
-RUN pip install "pipecat-ai[openai,webrtc,runner,silero,websocket,daily,livekit] @ git+https://github.com/pipecat-ai/pipecat.git@${PIPECAT_REF}"
+RUN pip install "pipecat-ai[openai,google,webrtc,runner,silero,websocket,daily,livekit] @ git+https://github.com/pipecat-ai/pipecat.git@${PIPECAT_REF}"
 
 WORKDIR /srv
 COPY app/manaseer-bot.py app/ui.html ./

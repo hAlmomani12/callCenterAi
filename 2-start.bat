@@ -27,24 +27,32 @@ if exist ".env" goto have_key
 :ask_key
 echo.
 set "KEY="
-set /p "KEY=Paste your OpenAI API key (starts with sk-) and press Enter: "
+set /p "KEY=Paste your Google Gemini key (AQ... / AIza...) or OpenAI key (sk-...) and press Enter: "
 if not defined KEY (
   echo No key entered. Try again.
   goto ask_key
 )
-if /i not "%KEY:~0,3%"=="sk-" (
-  echo That doesn't look like an OpenAI key ^(it should start with sk-^). Try again.
-  goto ask_key
+if /i "%KEY:~0,3%"=="sk-" (
+  >".env" echo OPENAI_API_KEY=%KEY%
+) else (
+  >".env" echo GOOGLE_API_KEY=%KEY%
 )
->".env" echo OPENAI_API_KEY=%KEY%
 :have_key
+
+rem --- Gemini needs the Google library (installed once, the first time) ---
+findstr /b /c:"GOOGLE_API_KEY=" ".env" >nul 2>&1 && (
+  uv run python -c "import google.genai" >nul 2>&1 || (
+    echo Installing the Google Gemini library ^(first time only^)...
+    uv sync --extra openai --extra google --extra webrtc --extra runner --extra silero --extra websocket --extra daily --extra livekit
+  )
+)
 
 echo.
 echo Choose a voice (auto-selects 1 in 5 seconds):
-echo   1. cedar  - male, natural
-echo   2. marin  - female, natural
-echo   3. ash    - male, deeper
-echo   4. coral  - female, cheerful
+echo   1. male, natural      ^(OpenAI cedar / Gemini Charon^)
+echo   2. female, natural    ^(OpenAI marin / Gemini Kore^)
+echo   3. male, deeper       ^(OpenAI ash   / Gemini Orus^)
+echo   4. female, cheerful   ^(OpenAI coral / Gemini Aoede^)
 choice /c 1234 /n /t 5 /d 1 /m "Press 1-4: "
 set "BOT_VOICE=cedar"
 if errorlevel 2 set "BOT_VOICE=marin"

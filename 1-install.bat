@@ -44,7 +44,7 @@ echo.
 
 echo [3/3] Installing Python + libraries (takes a few minutes the first time)...
 cd /d "%~dp0pipecat-main"
-uv sync --extra openai --extra webrtc --extra runner --extra silero --extra websocket --extra daily --extra livekit
+uv sync --extra openai --extra google --extra webrtc --extra runner --extra silero --extra websocket --extra daily --extra livekit
 if errorlevel 1 (
   echo.
   echo ERROR: Library installation failed. Take a screenshot of the messages above.
