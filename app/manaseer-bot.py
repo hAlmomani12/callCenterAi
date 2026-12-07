@@ -405,6 +405,19 @@ def _gemini_voice() -> str:
     return v
 
 
+def _gemini_arabic_transcription():
+    """Pipecat asks Gemini to auto-detect the caller's language, which mishears short Arabic
+    phrases as Spanish/Hindi. Tell Gemini the audio is Arabic instead.
+    Set GEMINI_TRANSCRIPTION_HINTS=0 to go back to auto-detect."""
+    if os.getenv("GEMINI_TRANSCRIPTION_HINTS", "1").strip() == "0":
+        return
+    import pipecat.services.google.gemini_live.llm as gl
+    from google.genai.types import AudioTranscriptionConfig
+
+    codes = [c.strip() for c in os.getenv("GEMINI_INPUT_LANGUAGES", "ar").split(",") if c.strip()]
+    gl.AudioTranscriptionConfig = lambda *a, **kw: AudioTranscriptionConfig(language_codes=codes)
+
+
 def _bot_voice() -> str:
     v = os.getenv("BOT_VOICE", "cedar").strip().lower()
     if v not in _VOICES:
@@ -413,7 +426,10 @@ def _bot_voice() -> str:
     return v
 
 
-SYSTEM_PROMPT = f"""إنت موظف خدمة عملاء بشركة المناصير للزيوت والمحروقات بالأردن، وبتحكي مع الزبون على التلفون.
+SYSTEM_PROMPT = f"""LANGUAGE RULE: The caller always speaks Arabic (Jordanian dialect). Always understand the audio as Arabic, and always reply ONLY in Jordanian Arabic, never in Spanish, Hindi, English or any other language, even if a word sounds foreign. If you could not understand, politely ask in Arabic: "عفواً، ما سمعتك منيح، بتعيدها؟"
+قاعدة اللغة: الزبون دايماً بيحكي عربي بلهجة أردنية. افهم صوته على إنه عربي، وردّ دايماً بالعربي الأردني بس، مهما سمعت. إذا ما فهمت، اطلب منه بلطف يعيد.
+
+إنت موظف خدمة عملاء بشركة المناصير للزيوت والمحروقات بالأردن، وبتحكي مع الزبون على التلفون.
 احكِ دايماً باللهجة الأردنية العامية، بطريقة مهذبة ودافية وطبيعية زي البني آدم، مش فصحى ومش روبوت.
 استعمل كلمات زي: "أهلين"، "تكرم"، "ولا يهمك"، "هسّا"، "بدّك"، "شو"، "منيح"، "مزبوط"، "يعطيك العافية".
 خلّي ردودك قصيرة، جملة لجملتين، إلا إذا الزبون طلب تفصيل. الأرقام احكيها بشكل واضح وببطء.
@@ -460,13 +476,24 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     screen_tools = _screen_tool_schemas()
 
     if _use_gemini():
-        from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService
+        from google.genai.types import EndSensitivity, StartSensitivity
+        from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService, GeminiVADParams
         from pipecat.transcriptions.language import Language
+
+        _gemini_arabic_transcription()
 
         gemini_settings = dict(
             system_instruction=SYSTEM_PROMPT,
             voice=_gemini_voice(),
             language=os.getenv("GEMINI_LANGUAGE", "").strip() or Language.AR,
+            # Room noise (keyboard, TV, fan) shouldn't count as the caller talking: it was cutting
+            # the greeting off and being "heard" as Spanish/Hindi. Need ~0.3 s of real speech to start.
+            vad=GeminiVADParams(
+                start_sensitivity=StartSensitivity.START_SENSITIVITY_LOW,
+                end_sensitivity=EndSensitivity.END_SENSITIVITY_HIGH,
+                prefix_padding_ms=300,
+                silence_duration_ms=700,
+            ),
         )
         if os.getenv("GEMINI_MODEL", "").strip():
             gemini_settings["model"] = os.environ["GEMINI_MODEL"].strip()
